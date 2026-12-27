@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "klitra"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "Minimal macOS Graphite-style system monitor for KDE Plasma 6 with click-to-pin top bar metrics, sparklines, top processes, and on-demand sensors",
+        "Icon": "utilities-system-monitor-symbolic",
+        "Id": "com.klitra.macstats",
+        "License": "MIT",
+        "Name": "MacStats Monitor",
+        "Version": "2.1.0",
+        "Website": "https://github.com/klitra/macstats-plasma"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
