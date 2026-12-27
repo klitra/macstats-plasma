@@ -24,7 +24,8 @@ Built in **100% pure QML** directly on top of KDE's native `KSystemStats` and `K
 - **Full Hardware Auto-Detection:** Works out of the box on any Linux PC or laptop:
   - **CPU:** Usage %, average temperature, average frequency.
   - **Memory:** RAM % + used/total/free/cache + Swap.
-  - **GPU (NVIDIA / AMD / Intel):** Usage %, temperature, VRAM used/total, power draw (W), core clock — auto-hidden on headless/VM systems without GPU sensors.
+  - **GPU (NVIDIA / AMD / Intel):** Usage %, temperature, VRAM used/total, power draw (W), core clock, and **GPU Fan Speed (%)** (NVIDIA via on-demand `nvidia-smi`; AMD via `KSystemStats`) — auto-hidden on headless/VM systems without GPU sensors.
+  - **Fans (RPM):** Auto-discovers motherboard / CPU / case / AIO fans via `lm-sensors` + `KSystemStats` (hides disconnected `0 RPM` headers automatically), each with its own bar checkbox.
   - **Network:** Live download/upload speed, session totals, and auto-detected local IPv4 address.
   - **Storage:** Live disk I/O (Read/Write), combined usage, and auto-discovered individual drives (each with its own bar checkbox).
   - **Battery:** Automatically shown on laptops only.

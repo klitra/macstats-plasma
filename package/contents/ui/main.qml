@@ -20,8 +20,15 @@ PlasmoidItem {
 
     // Auto-discovered hardware sensor IDs (works on any Linux machine)
     property var discoveredDisks: []
+    property var discoveredFans: []
     property string detectedIpSensor: ""
     property string detectedBatteryPrefix: ""
+
+    // Optional NVIDIA GPU fan speed (%) via nvidia-smi (on-demand, zero errors on non-NVIDIA)
+    property int nvidiaFanPct: -1
+    property bool nvidiaFanAvailable: false
+    property var nvidiaExecSource: null
+    readonly property string nvidiaFanCmd: "nvidia-smi --query-gpu=fan.speed --format=csv,noheader,nounits"
 
     // Native desktop font (automatically uses SF Pro Text if configured in KDE)
     readonly property string uiFont: Kirigami.Theme.defaultFont.family
@@ -51,6 +58,9 @@ PlasmoidItem {
     readonly property bool hasPinnedDisks:
         Plasmoid.configuration.pinnedDiskIds && Plasmoid.configuration.pinnedDiskIds.length > 0
 
+    readonly property bool hasPinnedFans:
+        Plasmoid.configuration.pinnedFanIds && Plasmoid.configuration.pinnedFanIds.length > 0
+
     readonly property bool anyShownInBar:
         Plasmoid.configuration.showCpu ||
         Plasmoid.configuration.showCpuTemp ||
@@ -60,10 +70,12 @@ PlasmoidItem {
         (Plasmoid.configuration.showGpuTemp && sGpuTemp.status === Sensors.Sensor.Ready) ||
         (Plasmoid.configuration.showVram && sGpuVramUsed.status === Sensors.Sensor.Ready) ||
         (Plasmoid.configuration.showGpuPower && sGpuPower.status === Sensors.Sensor.Ready) ||
+        (Plasmoid.configuration.showGpuFan && root.nvidiaFanAvailable) ||
         Plasmoid.configuration.showNet ||
         Plasmoid.configuration.showDiskIo ||
         Plasmoid.configuration.showDiskAll ||
         root.hasPinnedDisks ||
+        root.hasPinnedFans ||
         (Plasmoid.configuration.showBattery && root.detectedBatteryPrefix.length > 0) ||
         Plasmoid.configuration.showUptime
 
@@ -81,6 +93,22 @@ PlasmoidItem {
             list.push(diskPrefix);
         }
         Plasmoid.configuration.pinnedDiskIds = list;
+    }
+
+    function isFanPinned(fanSensorId) {
+        var list = Plasmoid.configuration.pinnedFanIds || [];
+        return list.indexOf(fanSensorId) >= 0;
+    }
+
+    function toggleFanPin(fanSensorId) {
+        var list = (Plasmoid.configuration.pinnedFanIds || []).slice();
+        var idx = list.indexOf(fanSensorId);
+        if (idx >= 0) {
+            list.splice(idx, 1);
+        } else {
+            list.push(fanSensorId);
+        }
+        Plasmoid.configuration.pinnedFanIds = list;
     }
 
     function pushHistory(arr, val) {
@@ -106,9 +134,58 @@ PlasmoidItem {
         onTriggered: root.discoverHardware()
     }
 
+    // Dynamically instantiate Plasma5Support executable engine if available (for NVIDIA GPU fan %)
+    Component.onCompleted: {
+        try {
+            root.nvidiaExecSource = Qt.createQmlObject(
+                'import QtQuick\n' +
+                'import org.kde.plasma.plasma5support as Plasma5Support\n' +
+                'Plasma5Support.DataSource {\n' +
+                '    engine: "executable"\n' +
+                '    connectedSources: []\n' +
+                '    onNewData: function(sourceName, data) {\n' +
+                '        var out = (data["stdout"] || "").trim();\n' +
+                '        var code = data["exit code"];\n' +
+                '        disconnectSource(sourceName);\n' +
+                '        if (code === 0 && out.length > 0) {\n' +
+                '            var n = parseInt(out.split("\\n")[0], 10);\n' +
+                '            if (!isNaN(n) && n >= 0 && n <= 100) {\n' +
+                '                root.nvidiaFanPct = n;\n' +
+                '                root.nvidiaFanAvailable = true;\n' +
+                '            }\n' +
+                '        }\n' +
+                '    }\n' +
+                '}',
+                root,
+                "nvidiaFanExec"
+            );
+            // Probe once on startup to detect NVIDIA fan support
+            if (root.nvidiaExecSource) {
+                root.nvidiaExecSource.connectSource(root.nvidiaFanCmd);
+            }
+        } catch (e) {
+            root.nvidiaExecSource = null;
+        }
+    }
+
+    Timer {
+        id: nvidiaFanTimer
+        interval: 3000
+        running: root.nvidiaExecSource !== null && (root.expanded || Plasmoid.configuration.showGpuFan)
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: {
+            if (root.nvidiaExecSource) {
+                root.nvidiaExecSource.connectSource(root.nvidiaFanCmd);
+            }
+        }
+    }
+
     function discoverHardware() {
         var disks = [];
         var seenDisk = {};
+        var fans = [];
+        var seenFan = {};
         var foundIp = "";
         var foundBat = "";
 
@@ -123,6 +200,12 @@ PlasmoidItem {
                     if (!seenDisk[prefix]) {
                         seenDisk[prefix] = true;
                         disks.push(prefix);
+                    }
+                } else if ((sid.startsWith("lmsensors/") || sid.startsWith("gpu/")) &&
+                           /\/fan[0-9a-zA-Z_-]*$/i.test(sid)) {
+                    if (!seenFan[sid]) {
+                        seenFan[sid] = true;
+                        fans.push(sid);
                     }
                 } else if (!foundIp && sid.startsWith("network/") && sid.endsWith("/ipv4address") &&
                            !sid.startsWith("network/all/") && !sid.startsWith("network/lo/")) {
@@ -146,7 +229,9 @@ PlasmoidItem {
             return;
         }
 
+        fans.sort();
         root.discoveredDisks = disks.slice(0, 6);
+        root.discoveredFans = fans.slice(0, 10);
         root.detectedIpSensor = foundIp;
         root.detectedBatteryPrefix = foundBat;
     }
@@ -374,9 +459,7 @@ PlasmoidItem {
 
     onExpandedChanged: {
         if (expanded) {
-            if (root.discoveredDisks.length === 0) {
-                root.discoverHardware();
-            }
+            root.discoverHardware();
             Qt.callLater(refreshTopProcesses);
         }
     }
@@ -508,6 +591,19 @@ PlasmoidItem {
         // Strip localized suffixes if KSystemStats puts description in name
         if (s.length > 12) return s.slice(0, 12);
         return s;
+    }
+
+    function shortFanLabel(sensorId, sensorName) {
+        var m = (sensorId || "").match(/\/(fan[0-9a-zA-Z_-]*)$/i);
+        if (m) return m[1].toUpperCase();
+        var s = (sensorName || "FAN").trim();
+        return s.length > 10 ? s.slice(0, 10) : s;
+    }
+
+    function fmtRpm(sensor) {
+        var v = Number(sensor.value);
+        if (isNaN(v) || v <= 0) return "0 RPM";
+        return Math.round(v) + " RPM";
     }
 
     // --- Compact Top-Bar Metric Item ---
@@ -849,6 +945,11 @@ PlasmoidItem {
                 val: root.fmtWatts(sGpuPower)
             }
             BarMetric {
+                visible: Plasmoid.configuration.showGpuFan && root.nvidiaFanAvailable
+                label: "GFAN"
+                val: root.nvidiaFanPct + "%"
+            }
+            BarMetric {
                 visible: Plasmoid.configuration.showNet
                 label: "↓"
                 val: root.fmtRate(sNetDown.value)
@@ -891,6 +992,22 @@ PlasmoidItem {
                     label: root.shortDiskLabel(barDiskName.formattedValue)
                     val: root.fmtPct(barDiskPct)
                     valColor: root.usageColor(barDiskPct.value)
+                }
+            }
+
+            // Dynamic pinned individual fans
+            Repeater {
+                model: Plasmoid.configuration.pinnedFanIds || []
+                BarMetric {
+                    Sensors.Sensor {
+                        id: barFanSensor
+                        sensorId: modelData
+                        updateRateLimit: 2000
+                        enabled: true
+                    }
+                    visible: barFanSensor.status === Sensors.Sensor.Ready && Number(barFanSensor.value) > 0
+                    label: root.shortFanLabel(modelData, barFanSensor.shortName)
+                    val: root.fmtRpm(barFanSensor)
                 }
             }
 
@@ -1084,6 +1201,14 @@ PlasmoidItem {
                         checked: Plasmoid.configuration.showGpuPower
                         onToggled: Plasmoid.configuration.showGpuPower = !Plasmoid.configuration.showGpuPower
                     }
+                    ToggleRow {
+                        visible: root.nvidiaFanAvailable
+                        title: "GPU Fan Speed"
+                        valueText: root.nvidiaFanPct + "%"
+                        progress: root.clampRatio(root.nvidiaFanPct, 100)
+                        checked: Plasmoid.configuration.showGpuFan
+                        onToggled: Plasmoid.configuration.showGpuFan = !Plasmoid.configuration.showGpuFan
+                    }
                 }
 
                 // Network Card
@@ -1155,6 +1280,30 @@ PlasmoidItem {
                         progress: root.clampRatio(sDiskAllPct.value, 100)
                         checked: Plasmoid.configuration.showDiskAll
                         onToggled: Plasmoid.configuration.showDiskAll = !Plasmoid.configuration.showDiskAll
+                    }
+                }
+
+                // Fans Card (auto-discovered RPM fans via lm-sensors / KSystemStats)
+                SectionCard {
+                    visible: root.discoveredFans.length > 0
+                    heading: "FANS"
+
+                    Repeater {
+                        model: root.discoveredFans
+                        ToggleRow {
+                            Sensors.Sensor {
+                                id: fSensor
+                                sensorId: modelData
+                                updateRateLimit: 2000
+                                enabled: root.expanded
+                            }
+                            visible: fSensor.status === Sensors.Sensor.Ready && Number(fSensor.value) > 0
+                            title: fSensor.name || root.shortFanLabel(modelData, "")
+                            valueText: root.fmtRpm(fSensor)
+                            progress: root.clampRatio(fSensor.value, 3000)
+                            checked: root.isFanPinned(modelData)
+                            onToggled: root.toggleFanPin(modelData)
+                        }
                     }
                 }
 
